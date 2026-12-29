@@ -2,235 +2,174 @@
 <html lang="he" dir="rtl">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#3b5bfd">
-  <title>הדפסה עם קוד</title>
-  <link rel="stylesheet" href="./assets/style.css?v=7">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>ההדפסות שלי</title>
+  <link rel="stylesheet" href="./assets/style.css?v=8">
 </head>
 <body>
-  <div class="shell center" id="shell">
-    <div class="brand">
-      <div class="brand-icon">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg>
+  <main>
+    <header>
+      <div class="title">
+        <div class="inks" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <h1>ההדפסות שלי</h1>
+        <p id="sub">טוען…</p>
       </div>
-      <div>
-        <h1>הדפסה עם קוד</h1>
-        <p>קוד של קובץ, קוד אישי או קוד מאסטר</p>
-      </div>
-    </div>
+      <button class="btn line hidden" id="lock"><svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>נעילה</button>
+      <a class="btn line" href="./send/">שליחת קבצים</a>
+    </header>
 
-    <!-- הזנת קוד -->
-    <div class="card" id="codeCard">
-      <form id="form" autocomplete="off">
-        <input id="code" class="code-input" type="text" inputmode="numeric" maxlength="30" placeholder="••••••" autofocus required aria-label="קוד">
-        <button id="go" class="btn grad block" type="submit" style="margin-top:14px">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V2h12v7"/><rect x="6" y="14" width="12" height="8" rx="1"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/></svg>
-          <span>המשך</span>
-        </button>
-      </form>
-      <div id="msg" class="msg"></div>
-    </div>
+    <div class="card" id="list"></div>
+    <div class="dock"><button class="btn big hidden" id="all"></button></div>
+  </main>
 
-    <!-- תור אישי / מאסטר -->
-    <div class="card hidden" id="listCard">
-      <div class="list-head">
-        <div style="min-width:0">
-          <h2 id="listTitle" style="margin:0"></h2>
-          <div class="muted" id="listSub" style="font-size:.9rem"></div>
-        </div>
-        <button class="btn ghost sm" id="close">סגירה</button>
-      </div>
-      <div id="list" class="qlist"></div>
-      <div class="stack" id="listActions"></div>
-      <div id="listMsg" class="msg"></div>
-    </div>
-
-    <div class="footer-link"><a href="./dash/">התור שלי: העלאת קבצים וקבלת קודים ←</a></div>
-  </div>
+  <dialog id="ask" aria-labelledby="askTitle">
+    <form id="askForm">
+      <h2 id="askTitle">צריך סיסמה</h2>
+      <p class="muted" id="askText"></p>
+      <input id="pw" type="password" autocomplete="off" aria-label="סיסמה" placeholder="סיסמה" required>
+      <p class="error" id="askErr" role="alert"></p>
+      <button class="btn big" id="askGo">הדפסה</button>
+      <button class="btn line hidden" type="button" id="askSkip"></button>
+      <button class="btn plain" type="button" id="askCancel">ביטול</button>
+    </form>
+  </dialog>
+  <div class="toast" id="toast" role="status"></div>
 
   <script type="module">
-    import {
-      fetchCode, codeProblem, redeemFileCode, claim, fetchQueue, markPrinted, downloadFile, printSequentially, db,
-    } from './assets/common.js?v=7';
-    import { collection, getDocs } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+    import { app, db, OWNER, esc, ms, formatSize, sheetIcon, errorText, toast, downloadFile, countPrint, printFile } from './assets/common.js?v=8';
+    import { initializeAuth, inMemoryPersistence, signInWithEmailAndPassword, signOut, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+    import { collection, onSnapshot, query, where } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
+    // הסיסמה "זכורה" רק בזיכרון של הכרטיסייה הזו, בלי קשר לכניסה במסך השליחה
+    const auth = initializeAuth(app, { persistence: inMemoryPersistence });
     const $ = (id) => document.getElementById(id);
-    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
-    const form = $('form'), input = $('code'), go = $('go');
+    const LOCK = '<svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+    const PRINT = '<svg viewBox="0 0 24 24"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg>';
 
-    // מצב הרשימה הפתוחה: { kind: 'personal' | 'master', code, email, files, users, open, selected }
-    let view = null;
+    let files = null;     // הקבצים שמוצגים
+    let working = null;   // { ids, text } בזמן הדפסה
+    const unlocked = () => Boolean(auth.currentUser);
 
-    function show(el, text, kind = '') { el.textContent = text; el.className = 'msg ' + kind; }
-    const msg = (t, k) => show($('msg'), t, k);
-    const lmsg = (t, k) => show($('listMsg'), t, k);
-
-    function busy(btn, on) {
-      btn.disabled = on;
-      btn.dataset.label ??= btn.innerHTML;
-      btn.innerHTML = on ? '<span class="spinner"></span>' : btn.dataset.label;
-    }
-    const errText = (err) => (err.code === 'permission-denied' ? 'הקוד אינו תקף' : 'שגיאה: ' + err.message);
-
-    // ---------- הזנת קוד ----------
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const code = input.value.trim();
-      if (!code) return;
-      busy(go, true);
-      msg('');
-      try {
-        const c = await fetchCode(code);
-        const problem = codeProblem(c);
-        if (problem) {
-          msg(problem, 'err');
-        } else if (c.kind === 'master') {
-          await openList({ kind: 'master', code });
-        } else if (c.kind === 'personal') {
-          await openList({ kind: 'personal', code, email: c.email });
-        } else {
-          await redeemFileCode(code, c);
-          msg('מוריד...');
-          const f = await downloadFile(c.fileId);
-          msg('מדפיס: ' + f.name);
-          await printSequentially([f]);
-          msg(c.singleUse ? '✓ נשלח להדפסה. הקוד אינו תקף יותר.' : '✓ נשלח להדפסה.', 'ok');
-          input.value = '';
-        }
-      } catch (err) {
-        console.error(err);
-        msg(errText(err), 'err');
-      }
-      busy(go, false);
-    });
-
-    // ---------- רשימות ----------
-    async function openList(v) {
-      await claim(v.code, v.kind === 'master' ? '*' : v.email);
-      view = { open: new Set(), selected: new Set(), ...v };
-      await refresh();
-      $('codeCard').classList.add('hidden');
-      $('listCard').classList.remove('hidden');
-      $('shell').classList.toggle('mid', v.kind === 'master');
-      input.value = '';
-    }
-
-    async function refresh(v = view) {
-      v.files = await fetchQueue(v.kind === 'personal' ? v.email : null);
-      if (v.kind === 'master') {
-        const us = await getDocs(collection(db, 'users'));
-        v.users = new Map(us.docs.map((d) => [d.id, d.data()]));
-      }
-      if (v === view) render();
-    }
-
-    const userLabel = (v, email) => {
-      const name = v.users?.get(email)?.name;
-      return name ? `${name} · ${email}` : email;
-    };
-
-    function fileRow(f) {
-      const code = f.codeActive
-        ? `<span class="chip" dir="ltr">${esc(f.code)}</span>`
-        : '<span class="muted tiny">ללא קוד</span>';
-      return `<div class="qrow">
-        <div class="nm"><div class="fn" dir="auto">${esc(f.name)}</div><div class="cd">${code}</div></div>
-        <button class="btn soft sm" data-print="${f.id}">הדפסה</button>
-      </div>`;
-    }
+    // ---------- תצוגה ----------
+    const count = (n) => (n === 1 ? 'קובץ אחד' : `${n} קבצים`);
+    const left = (n) => (n === null ? 'נשאר ברשימה' : n === 1 ? 'נעלם אחרי הדפסה' : `נשארו ${n} הדפסות`);
 
     function render() {
-      const files = view.files;
-      lmsg('');
-      if (view.kind === 'personal') {
-        $('listTitle').textContent = 'התור שלך';
-        $('listSub').textContent = `${files.length} קבצים · ${view.email}`;
-        $('list').innerHTML = files.length ? files.map(fileRow).join('') : '<div class="empty">התור ריק</div>';
-        $('listActions').innerHTML = files.length ? `<button class="btn grad block" data-printall>הדפסת הכל (${files.length})</button>` : '';
-        return;
-      }
-      // מאסטר: קבוצה לכל משתמש
-      const groups = new Map();
-      files.forEach((f) => { if (!groups.has(f.ownerEmail)) groups.set(f.ownerEmail, []); groups.get(f.ownerEmail).push(f); });
-      $('listTitle').textContent = 'כל התורים';
-      $('listSub').textContent = `${files.length} קבצים · ${groups.size} משתמשים`;
-      $('list').innerHTML = groups.size ? [...groups].map(([email, fs]) => {
-        const open = view.open.has(email);
-        return `<div class="ugroup ${open ? 'open' : ''}">
-          <div class="uhead">
-            <label class="check"><input type="checkbox" data-sel="${esc(email)}" ${view.selected.has(email) ? 'checked' : ''}></label>
-            <button class="uname" data-toggle="${esc(email)}">
-              <span class="fn" dir="auto">${esc(view.users?.get(email)?.name || email)}</span>
-              ${view.users?.get(email)?.name ? `<span class="muted tiny" dir="ltr">${esc(email)}</span>` : ''}
-            </button>
-            <span class="badge">${fs.length}</span>
-            <button class="btn soft sm" data-printuser="${esc(email)}">הדפסה</button>
+      $('lock').classList.toggle('hidden', !unlocked());
+      if (!files) return;
+      const locked = files.filter((f) => f.locked).length;
+      $('sub').textContent = !files.length ? 'אין כרגע מה להדפיס'
+        : count(files.length) + (locked ? ` · ${locked === files.length ? 'מוגנים בסיסמה' : locked === 1 ? 'אחד מוגן בסיסמה' : `${locked} מוגנים בסיסמה`}` : '');
+      $('list').innerHTML = files.length ? files.map((f) => `<div class="row">
+          ${sheetIcon(f)}
+          <div class="info">
+            <div class="name">${esc(f.name)}</div>
+            <div class="meta">${f.locked ? `<span class="tag">${LOCK}מוגן</span>` : ''}<span>${left(f.printsLeft)}</span><bdi dir="ltr">${formatSize(f.size)}</bdi></div>
           </div>
-          ${open ? `<div class="ufiles">${fs.map(fileRow).join('')}</div>` : ''}
-        </div>`;
-      }).join('') : '<div class="empty">כל התורים ריקים</div>';
-      const n = view.selected.size;
-      $('listActions').innerHTML = groups.size
-        ? (n ? `<button class="btn grad block" data-printsel>הדפסת ${n} משתמשים נבחרים</button>` : '')
-          + `<button class="btn ${n ? 'ghost' : 'grad'} block" data-printall>הדפסת הכל (${files.length})</button>`
-        : '';
+          <button class="btn line" data-id="${esc(f.id)}" aria-label="הדפסת ${esc(f.name)}" ${working ? 'disabled' : ''}>${working?.id === f.id ? '<span class="spin"></span>' : PRINT}הדפסה</button>
+        </div>`).join('') : '<div class="empty"><b>הרשימה ריקה</b>קבצים שתעלו במסך השליחה יופיעו כאן.</div>';
+      $('all').classList.toggle('hidden', !working && files.length < 2);
+      $('all').disabled = Boolean(working);
+      $('all').innerHTML = working ? `<span class="spin"></span><span>${esc(working.text)}</span>` : `${PRINT}הדפסת הכול (${files.length})`;
     }
 
-    // מדפיס רשימת קבצים: מוציא מהתור, מוריד, ופותח חלונית הדפסה לכל אחד.
-    // בקוד מאסטר כל עמוד מקבל כותרת עם השם והמייל של בעל הקובץ.
-    async function printFiles(list, btn) {
-      if (!list.length) return;
-      const v = view; // הרשימה יכולה להיסגר באמצע ההדפסה
-      busy(btn, true);
-      lmsg('מכין להדפסה...');
+    onSnapshot(query(collection(db, 'prints'), where('hidden', '==', false)), (snap) => {
+      files = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => ms(b.createdAt) - ms(a.createdAt));
+      render();
+    }, (err) => {
+      console.error(err);
+      $('sub').textContent = '';
+      $('list').innerHTML = `<div class="empty"><b>לא הצלחנו לטעון את הרשימה</b>${err.code === 'permission-denied' ? 'צריך לפרסם את הכללים החדשים ב-Firebase (ראו README).' : esc(errorText(err))}</div>`;
+    });
+
+    // ---------- סיסמה ----------
+    let pending = null;   // הקבצים שמחכים לסיסמה
+
+    function askPassword(list) {
+      pending = list;
+      const locked = list.filter((f) => f.locked).length;
+      const open = list.length - locked;
+      $('askText').textContent = list.length === 1 ? `"${list[0].name}" מוגן בסיסמה.`
+        : locked === 1 ? 'אחד הקבצים מוגן בסיסמה.' : `${locked} קבצים מוגנים בסיסמה.`;
+      $('askSkip').classList.toggle('hidden', !open);
+      $('askSkip').textContent = `הדפסה בלי המוגנים (${open})`;
+      $('askErr').textContent = '';
+      $('pw').value = '';
+      $('ask').showModal();
+      $('pw').focus();
+    }
+
+    $('askForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('askGo').disabled = true;
+      $('askErr').textContent = '';
       try {
-        await claim(v.code, v.kind === 'master' ? '*' : v.email);
-        const taken = [];
-        for (const f of list) if (await markPrinted(f)) taken.push(f);
-        lmsg('מוריד קבצים...');
-        const files = [];
-        for (const f of taken) {
-          const d = await downloadFile(f.id, f);
-          if (v.kind === 'master') d.header = userLabel(v, f.ownerEmail);
-          files.push(d);
+        await signInWithEmailAndPassword(auth, OWNER, $('pw').value);
+        if ($('ask').open) {
+          const list = pending;
+          $('ask').close();
+          print(list);
+        } else {
+          relock(); // החלונית בוטלה בזמן הבדיקה
         }
-        await printSequentially(files, (i, f) => lmsg(files.length > 1 ? `מדפיס ${i + 1} מתוך ${files.length}: ${f.name}` : `מדפיס: ${f.name}`));
-        await refresh(v);
-        lmsg(taken.length === list.length ? `✓ ${taken.length} קבצים נשלחו להדפסה` : `✓ ${taken.length} נשלחו. ${list.length - taken.length} כבר הודפסו קודם.`, 'ok');
       } catch (err) {
         console.error(err);
-        lmsg(errText(err), 'err');
+        $('askErr').textContent = errorText(err);
+        $('pw').select();
       }
-      busy(btn, false);
+      $('askGo').disabled = false;
+    });
+    $('askSkip').addEventListener('click', () => {
+      const list = pending.filter((f) => !f.locked);
+      $('ask').close();
+      print(list);
+    });
+    $('askCancel').addEventListener('click', () => $('ask').close());
+    $('ask').addEventListener('close', () => { $('pw').value = ''; pending = null; });
+
+    // יציאה מהכרטיסייה (מעבר לאחרת, מזעור או סגירה) נועלת. באמצע הדפסה מחכים לסוף.
+    function relock() {
+      if (!working && unlocked()) signOut(auth);
+    }
+    document.addEventListener('visibilitychange', () => { if (document.hidden) relock(); });
+    window.addEventListener('pagehide', relock);
+    $('lock').addEventListener('click', relock);
+    onAuthStateChanged(auth, render);
+
+    // ---------- הדפסה ----------
+    function start(list) {
+      if (working || !list.length) return;
+      if (list.some((f) => f.locked) && !unlocked()) askPassword(list);
+      else print(list);
     }
 
-    $('listCard').addEventListener('click', (e) => {
-      const b = e.target.closest('button');
-      if (!b || !view) return;
-      if (b.dataset.print) return printFiles(view.files.filter((f) => f.id === b.dataset.print), b);
-      if (b.dataset.printuser) return printFiles(view.files.filter((f) => f.ownerEmail === b.dataset.printuser), b);
-      if ('printsel' in b.dataset) return printFiles(view.files.filter((f) => view.selected.has(f.ownerEmail)), b);
-      if ('printall' in b.dataset) return printFiles(view.files, b);
-      if (b.dataset.toggle) {
-        const email = b.dataset.toggle;
-        view.open.has(email) ? view.open.delete(email) : view.open.add(email);
-        render();
+    async function print(list) {
+      if (working) return;
+      let done = 0;
+      try {
+        for (const f of list) {
+          working = { id: f.id, text: list.length > 1 ? `מדפיס ${done + 1} מתוך ${list.length}` : 'מדפיס…' };
+          render();
+          const data = await downloadFile(f);
+          await printFile(data, () => countPrint(f.id));
+          done++;
+        }
+        toast(done === 1 ? 'נשלח להדפסה' : `${done} קבצים נשלחו להדפסה`);
+      } catch (err) {
+        console.error(err);
+        toast((done ? `${done} הודפסו ואז: ` : '') + errorText(err), true);
       }
-    });
-    $('listCard').addEventListener('change', (e) => {
-      const email = e.target.dataset.sel;
-      if (!email) return;
-      e.target.checked ? view.selected.add(email) : view.selected.delete(email);
+      working = null;
+      if (document.hidden) relock();
       render();
+    }
+
+    $('list').addEventListener('click', (e) => {
+      const id = e.target.closest('button[data-id]')?.dataset.id;
+      if (id) start(files.filter((f) => f.id === id));
     });
-    $('close').addEventListener('click', () => {
-      view = null;
-      $('listCard').classList.add('hidden');
-      $('codeCard').classList.remove('hidden');
-      $('shell').classList.remove('mid');
-      msg('');
-      input.focus();
-    });
+    $('all').addEventListener('click', () => start(files));
   </script>
 </body>
 </html>

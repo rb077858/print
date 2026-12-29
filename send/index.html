@@ -2,10 +2,295 @@
 <html lang="he" dir="rtl">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="refresh" content="0; url=../dash/">
-  <title>התור שלי</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>שליחת קבצים</title>
+  <link rel="stylesheet" href="../assets/style.css?v=8">
 </head>
 <body>
-  <p>העלאת קבצים עברה ל-<a href="../dash/">התור שלי</a>.</p>
+  <main>
+    <header>
+      <div class="title">
+        <div class="inks" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <h1>שליחת קבצים</h1>
+      </div>
+      <a class="btn line" href="../">למסך ההדפסה</a>
+    </header>
+
+    <!-- כניסה -->
+    <div class="card pad login hidden" id="login">
+      <form id="pwForm">
+        <input type="email" autocomplete="username" value="rb077858@gmail.com" hidden>
+        <label class="lbl">סיסמה <input id="pw" type="password" autocomplete="current-password" required></label>
+        <button class="btn big" id="pwGo">כניסה</button>
+      </form>
+      <div class="or">או</div>
+      <button class="btn line big" id="google"><svg viewBox="0 0 48 48" style="stroke:none"><path fill="#4285F4" d="M45 24.5c0-1.600-.1-2.700-.4-4H24v7.500h12c-.2 2-1.500 5-4.500 7l6.900 5.300C42.500 36.500 45 31 45 24.500z"/><path fill="#34A853" d="M24 46c5.900 0 10.900-2 14.500-5.300L31.600 35.400c-1.900 1.300-4.300 2.200-7.600 2.200-5.800 0-10.700-3.800-12.500-9.100l-7.100 5.500C8 41.100 15.400 46 24 46z"/><path fill="#FBBC05" d="M11.500 28.500A13.600 13.600 0 0 1 10.800 24c0-1.600.3-3.100.7-4.500l-7.100-5.500A22 22 0 0 0 2 24c0 3.600.9 6.900 2.400 10z"/><path fill="#EA4335" d="M24 10.400c4.100 0 6.900 1.800 8.500 3.300l6.200-6C34.900 4.100 29.900 2 24 2 15.400 2 8 6.900 4.400 14l7.100 5.500c1.800-5.300 6.700-9.100 12.500-9.100z"/></svg>כניסה עם Google</button>
+      <p class="error" id="loginErr" role="alert" style="margin-top:14px"></p>
+    </div>
+
+    <div id="app" class="hidden">
+      <div class="card pad hidden" id="noPw">
+        <h2>עוד לא נקבעה סיסמה</h2>
+        <p class="muted" style="margin:4px 0 14px">בלי סיסמה אי אפשר להדפיס קבצים מוגנים מהמסך הראשי.</p>
+        <button class="btn" data-setpw>קביעת סיסמה</button>
+      </div>
+
+      <div class="card pad">
+        <label class="drop" id="drop">
+          <input id="fileInput" type="file" multiple>
+          <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+          <b>בחירת קבצים</b>
+          <span class="muted">או גרירה לכאן · PDF, תמונה או טקסט, עד 15MB</span>
+        </label>
+        <div class="hidden" id="uploading" role="status"><span id="upName"></span><div class="bar"><div id="bar"></div></div></div>
+        <div class="defaults">
+          <span class="muted">קבצים חדשים:</span>
+          <label class="switch"><input type="checkbox" id="defLock">מוגנים בסיסמה</label>
+          <label class="field">נעלמים <select id="defLeft"></select></label>
+        </div>
+      </div>
+
+      <div class="sec-head"><h2 id="activeTitle">במסך ההדפסה</h2></div>
+      <div class="card" id="active"></div>
+
+      <div id="goneBox" class="hidden">
+        <div class="sec-head"><h2 id="goneTitle"></h2><button class="btn plain red" id="purge">מחיקת כולם</button></div>
+        <div class="card" id="gone"></div>
+      </div>
+
+      <div class="card pad hidden" id="oldBox">
+        <h2>נשארו נתונים מהאתר הקודם</h2>
+        <p class="muted" style="margin:4px 0 14px">קבצים, קודים ומשתמשים ישנים שכבר לא בשימוש ותופסים מקום.</p>
+        <button class="btn line red" id="oldGo">מחיקת הנתונים הישנים</button>
+      </div>
+
+      <div class="sec-head" style="justify-content:center">
+        <button class="btn plain" data-setpw id="changePw">החלפת סיסמה</button>
+        <button class="btn plain" id="logout">יציאה מהחשבון</button>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="setPw" aria-labelledby="setPwTitle">
+    <form id="setPwForm">
+      <h2 id="setPwTitle">קביעת סיסמה</h2>
+      <p class="muted">הסיסמה פותחת את הקבצים המוגנים ואת מסך השליחה. לפחות 8 תווים.</p>
+      <input type="email" autocomplete="username" value="rb077858@gmail.com" hidden>
+      <label class="lbl">סיסמה חדשה <input id="new1" type="password" autocomplete="new-password" minlength="8" required></label>
+      <label class="lbl">שוב, לווידוא <input id="new2" type="password" autocomplete="new-password" minlength="8" required></label>
+      <p class="error" id="setPwErr" role="alert"></p>
+      <div class="pair"><button class="btn" id="setPwGo">שמירה</button><button class="btn line" type="button" id="setPwCancel">ביטול</button></div>
+    </form>
+  </dialog>
+  <div class="toast" id="toast" role="status"></div>
+
+  <script type="module">
+    import { app, db, OWNER, ACCEPT, isOwner, esc, ms, formatSize, fileKind, sheetIcon, errorText, toast, uploadFile, deleteFile, hasOldData, deleteOldData } from '../assets/common.js?v=8';
+    import {
+      getAuth, onAuthStateChanged, signOut, setPersistence, browserLocalPersistence, browserSessionPersistence,
+      GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword, reauthenticateWithPopup, updatePassword,
+    } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+    import { collection, doc, onSnapshot, updateDoc } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+    const auth = getAuth(app);
+    const $ = (id) => document.getElementById(id);
+    const fail = (err) => { console.error(err); toast(errorText(err), true); };
+    const google = new GoogleAuthProvider();
+    google.setCustomParameters({ login_hint: OWNER });
+
+    // ---------- כניסה ----------
+    let unsub = null;
+
+    onAuthStateChanged(auth, async (user) => {
+      unsub?.();
+      unsub = null;
+      const ok = isOwner(user);
+      $('login').classList.toggle('hidden', ok);
+      $('app').classList.toggle('hidden', !ok);
+      if (!ok) {
+        if (user && !user.isAnonymous) $('loginErr').textContent = `החשבון ${user.email} לא מורשה. האתר פרטי.`;
+        if (user) signOut(auth);
+        return;
+      }
+      $('loginErr').textContent = '';
+      showPasswordState(user);
+      unsub = onSnapshot(collection(db, 'prints'), (snap) => {
+        files = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })).sort((a, b) => ms(b.createdAt) - ms(a.createdAt));
+        render();
+      }, (err) => {
+        console.error(err);
+        $('active').innerHTML = `<div class="empty"><b>לא הצלחנו לטעון את הרשימה</b>${err.code === 'permission-denied' ? 'צריך לפרסם את הכללים החדשים ב-Firebase (ראו README).' : esc(errorText(err))}</div>`;
+      });
+      hasOldData().then((yes) => $('oldBox').classList.toggle('hidden', !yes)).catch(console.error);
+    });
+
+    $('pwForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('pwGo').disabled = true;
+      $('loginErr').textContent = '';
+      try {
+        // כניסה עם סיסמה נשמרת רק עד סגירת הכרטיסייה
+        await setPersistence(auth, browserSessionPersistence);
+        await signInWithEmailAndPassword(auth, OWNER, $('pw').value);
+        $('pw').value = '';
+      } catch (err) {
+        console.error(err);
+        $('loginErr').textContent = errorText(err);
+        $('pw').select();
+      }
+      $('pwGo').disabled = false;
+    });
+
+    const popupClosed = (err) => ['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(err.code);
+    $('google').addEventListener('click', async () => {
+      $('loginErr').textContent = '';
+      try {
+        await setPersistence(auth, browserLocalPersistence);
+        await signInWithPopup(auth, google);
+      } catch (err) {
+        if (!popupClosed(err)) { console.error(err); $('loginErr').textContent = errorText(err); }
+      }
+    });
+    $('logout').addEventListener('click', () => signOut(auth));
+
+    // ---------- קביעת סיסמה ----------
+    function showPasswordState(user) {
+      const has = user.providerData.some((p) => p.providerId === 'password');
+      $('noPw').classList.toggle('hidden', has);
+      $('changePw').classList.toggle('hidden', !has);
+      $('setPwTitle').textContent = has ? 'החלפת סיסמה' : 'קביעת סיסמה';
+    }
+    document.querySelectorAll('[data-setpw]').forEach((b) => b.addEventListener('click', () => {
+      $('setPwForm').reset();
+      $('setPwErr').textContent = '';
+      $('setPw').showModal();
+    }));
+    $('setPwCancel').addEventListener('click', () => $('setPw').close());
+    $('setPwForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if ($('new1').value !== $('new2').value) { $('setPwErr').textContent = 'הסיסמאות לא זהות'; return; }
+      $('setPwGo').disabled = true;
+      $('setPwErr').textContent = '';
+      try {
+        const user = auth.currentUser;
+        // Firebase דורש כניסה טרייה כדי לשנות סיסמה, אז אחרי כמה דקות מאמתים שוב עם Google
+        if (Date.now() - new Date(user.metadata.lastSignInTime) > 3 * 60000) await reauthenticateWithPopup(user, google);
+        await updatePassword(user, $('new1').value);
+        await user.reload();
+        showPasswordState(auth.currentUser);
+        $('setPw').close();
+        $('setPwForm').reset();
+        toast('הסיסמה נשמרה');
+      } catch (err) {
+        if (!popupClosed(err)) { console.error(err); $('setPwErr').textContent = errorText(err); }
+      }
+      $('setPwGo').disabled = false;
+    });
+
+    // ---------- רשימה ----------
+    let files = [];
+    const parseLeft = (v) => (v === 'never' ? null : Number(v));
+    function leftOptions(value) {
+      const nums = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 30, 50, 100]);
+      if (value) nums.add(value);
+      const opts = [...nums].sort((a, b) => a - b).map((n) => [n, n === 1 ? 'אחרי הדפסה אחת' : `אחרי ${n} הדפסות`]);
+      return [['never', 'אף פעם'], ...opts].map(([v, t]) => `<option value="${v}" ${(value ?? 'never') === v ? 'selected' : ''}>${t}</option>`).join('');
+    }
+    const printed = (f) => (f.printCount === 0 ? 'עוד לא הודפס' : f.printCount === 1 ? 'הודפס פעם אחת' : `הודפס ${f.printCount} פעמים`);
+    const head = (f) => `${sheetIcon(f)}<div class="info"><div class="name">${esc(f.name)}</div>
+      <div class="meta"><span>${printed(f)}</span><bdi dir="ltr">${formatSize(f.size)}</bdi></div></div>`;
+
+    function render() {
+      const active = files.filter((f) => !f.hidden);
+      const gone = files.filter((f) => f.hidden);
+      $('activeTitle').textContent = `במסך ההדפסה (${active.length})`;
+      $('active').innerHTML = active.length ? active.map((f) => `<div class="row edit" data-id="${esc(f.id)}">${head(f)}
+          <div class="controls">
+            <label class="switch"><input type="checkbox" data-lock ${f.locked ? 'checked' : ''}>סיסמה</label>
+            <label class="field">נעלם <select data-left>${leftOptions(f.printsLeft)}</select></label>
+            <button class="btn plain" data-act="hide">העלמה</button>
+          </div></div>`).join('') : '<div class="empty"><b>אין קבצים</b>קבצים שתעלו יופיעו כאן.</div>';
+      $('goneBox').classList.toggle('hidden', !gone.length);
+      $('goneTitle').textContent = `נעלמו (${gone.length})`;
+      $('gone').innerHTML = gone.map((f) => `<div class="row" data-id="${esc(f.id)}">${head(f)}
+          <button class="btn line" data-act="restore">החזרה</button>
+          <button class="btn plain red" data-act="delete">מחיקה</button></div>`).join('');
+    }
+
+    const save = (id, change) => updateDoc(doc(db, 'prints', id), change).catch((err) => { fail(err); render(); });
+    const target = (e) => files.find((f) => f.id === e.target.closest('[data-id]')?.dataset.id);
+
+    $('active').addEventListener('change', (e) => {
+      const f = target(e);
+      if (!f) return;
+      if ('lock' in e.target.dataset) save(f.id, { locked: e.target.checked });
+      if ('left' in e.target.dataset) save(f.id, { printsLeft: parseLeft(e.target.value) });
+    });
+    $('app').addEventListener('click', (e) => {
+      const act = e.target.closest('[data-act]')?.dataset.act;
+      const f = act && target(e);
+      if (!f) return;
+      if (act === 'hide') save(f.id, { hidden: true });
+      if (act === 'restore') save(f.id, { hidden: false, printsLeft: f.printsLeft === 0 ? 1 : f.printsLeft });
+      if (act === 'delete' && confirm(`למחוק לתמיד את "${f.name}"?`)) deleteFile(f).catch(fail);
+    });
+    $('purge').addEventListener('click', async () => {
+      const gone = files.filter((f) => f.hidden);
+      if (!confirm(`למחוק לתמיד ${gone.length === 1 ? 'קובץ אחד' : `${gone.length} קבצים`}?`)) return;
+      try { for (const f of gone) await deleteFile(f); } catch (err) { fail(err); }
+    });
+    $('oldGo').addEventListener('click', async () => {
+      if (!confirm('למחוק לתמיד את כל הקבצים, הקודים והמשתמשים מהאתר הקודם?')) return;
+      $('oldGo').disabled = true;
+      try {
+        await deleteOldData();
+        $('oldBox').classList.add('hidden');
+        toast('הנתונים הישנים נמחקו');
+      } catch (err) { fail(err); }
+      $('oldGo').disabled = false;
+    });
+
+    // ---------- העלאה ----------
+    const input = $('fileInput'), drop = $('drop');
+    input.accept = ACCEPT;
+    const savedLeft = localStorage.getItem('print.left') ?? '1';
+    $('defLeft').innerHTML = leftOptions(parseLeft(savedLeft));
+    $('defLock').checked = localStorage.getItem('print.lock') === '1';
+    $('defLeft').addEventListener('change', () => localStorage.setItem('print.left', $('defLeft').value));
+    $('defLock').addEventListener('change', () => localStorage.setItem('print.lock', $('defLock').checked ? '1' : '0'));
+
+    let uploading = false;
+    async function upload(list) {
+      const all = [...list];
+      if (!all.length || uploading) return;
+      uploading = true;
+      const settings = { locked: $('defLock').checked, printsLeft: parseLeft($('defLeft').value) };
+      drop.classList.add('hidden');
+      $('uploading').classList.remove('hidden');
+      const problems = [];
+      for (const [i, file] of all.entries()) {
+        $('upName').textContent = (all.length > 1 ? `${i + 1} מתוך ${all.length}: ` : 'מעלה: ') + file.name;
+        $('bar').style.width = '0';
+        try {
+          if (!fileKind(file)) throw new Error('סוג קובץ לא נתמך');
+          await uploadFile(file, settings, (p) => { $('bar').style.width = p * 100 + '%'; });
+        } catch (err) {
+          console.error(err);
+          problems.push(`${file.name}: ${err.code ? errorText(err) : err.message}`);
+        }
+      }
+      uploading = false;
+      drop.classList.remove('hidden');
+      $('uploading').classList.add('hidden');
+      input.value = '';
+      if (problems.length) toast('לא הועלה: ' + problems.join(' · '), true);
+      else toast(all.length === 1 ? 'הקובץ עלה' : `${all.length} קבצים עלו`);
+    }
+    input.addEventListener('change', () => upload(input.files));
+    drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); upload(e.dataTransfer.files); });
+  </script>
 </body>
 </html>

@@ -1,38 +1,23 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import { getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
-  getFirestore, doc, collection, getDoc, getDocs, setDoc, writeBatch, serverTimestamp, Bytes, query, where,
+  getFirestore, doc, collection, getDoc, getDocs, setDoc, deleteDoc, writeBatch, runTransaction, serverTimestamp, Bytes, query, limit,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { firebaseConfig } from './firebase-config.js?v=7';
+import { firebaseConfig } from './firebase-config.js?v=8';
 
 export const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
 export const db = getFirestore(app);
 
-export const ADMIN_EMAIL = 'rb077858@gmail.com';
-export const CHUNK_SIZE = 750 * 1024; // מסמך ב-Firestore מוגבל ל-1MB
-export const MAX_SIZE = 15 * 1024 * 1024;
+export const OWNER = 'rb077858@gmail.com';
 export const ACCEPT = '.pdf,application/pdf,image/*,.txt,text/plain';
-export const FILE_CODE_TTL = 1440; // דקות (24 שעות)
+const CHUNK_SIZE = 750 * 1024; // מסמך ב-Firestore מוגבל ל-1MB
+const MAX_SIZE = 15 * 1024 * 1024;
 
-export async function ensureUser() {
-  await auth.authStateReady();
-  if (!auth.currentUser) await signInAnonymously(auth);
-  return auth.currentUser;
-}
+export const isOwner = (user) => user?.email === OWNER && user.emailVerified;
 
-export function randomCode() {
-  const n = crypto.getRandomValues(new Uint32Array(1))[0] % 1000000;
-  return String(n).padStart(6, '0');
-}
+// ---------- עזרים ----------
 
-// קוד אקראי של 6 ספרות שעוד לא תפוס
-export async function freeRandomCode() {
-  for (;;) {
-    const id = randomCode();
-    if (!(await getDoc(doc(db, 'codes', id))).exists()) return id;
-  }
-}
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+export const ms = (ts) => ts?.toMillis?.() ?? Date.now();
 
 export function formatSize(bytes) {
   if (bytes < 1024) return bytes + ' B';
@@ -40,206 +25,115 @@ export function formatSize(bytes) {
   return (bytes / 1024 / 1024).toFixed(1) + ' MB';
 }
 
-export function isPrintable(file) {
-  const t = file.type || '';
-  const n = file.name.toLowerCase();
-  return t === 'application/pdf' || n.endsWith('.pdf') || t.startsWith('image/') || t === 'text/plain' || n.endsWith('.txt');
+export function fileKind({ name, type }) {
+  const n = name.toLowerCase();
+  if (type === 'application/pdf' || n.endsWith('.pdf')) return 'pdf';
+  if (type?.startsWith('image/')) return 'img';
+  if (type === 'text/plain' || n.endsWith('.txt')) return 'txt';
+  return null;
 }
 
-export const ms = (ts) => ts?.toMillis?.() ?? 0;
-
-// ---------- משתמשים ----------
-
-// מצב ההרשאה של משתמש מחובר: 'login' | 'pending' | 'blocked' | 'expired' | 'ok'
-export async function senderState(user) {
-  if (!user || user.isAnonymous) return { state: 'login' };
-  const ref = doc(db, 'users', user.email);
-  let snap = await getDoc(ref);
-  if (!snap.exists()) {
-    // המנהל הוא גם משתמש רגיל עם תור משלו
-    const admin = user.email === ADMIN_EMAIL;
-    await setDoc(ref, { name: user.displayName ?? '', requestedAt: serverTimestamp(), approved: admin, blocked: false, activeUntil: null });
-    snap = await getDoc(ref);
-  }
-  const u = snap.data();
-  if (user.email === ADMIN_EMAIL) return { state: 'ok', u };
-  if (u.blocked) return { state: 'blocked', u };
-  if (!u.approved) return { state: 'pending', u };
-  if (u.activeUntil && ms(u.activeUntil) < Date.now()) return { state: 'expired', u };
-  return { state: 'ok', u };
+const KIND_LABEL = { pdf: 'PDF', img: 'IMG', txt: 'TXT' };
+export function sheetIcon(f) {
+  const k = fileKind(f) ?? 'txt';
+  return `<span class="sheet ${k}" aria-hidden="true">${KIND_LABEL[k]}</span>`;
 }
 
-// מחליף (או יוצר) את הקוד האישי של המשתמש המחובר
-export async function resetPersonalCode(oldCode) {
-  const user = auth.currentUser;
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const code = await freeRandomCode();
-    const batch = writeBatch(db);
-    if (oldCode) batch.delete(doc(db, 'codes', oldCode));
-    batch.set(doc(db, 'codes', code), { kind: 'personal', email: user.email, createdAt: serverTimestamp() });
-    batch.update(doc(db, 'users', user.email), { personalCode: code });
-    try {
-      await batch.commit();
-      return code;
-    } catch (err) {
-      if (err.code !== 'permission-denied' || attempt === 7) throw err;
-    }
+export function errorText(err) {
+  switch (err.code) {
+    case 'permission-denied': return 'אין הרשאה לפעולה הזו';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+    case 'auth/invalid-login-credentials': return 'סיסמה שגויה';
+    case 'auth/too-many-requests': return 'יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.';
+    case 'auth/operation-not-allowed': return 'כניסה עם סיסמה עוד לא הופעלה ב-Firebase';
+    case 'auth/network-request-failed':
+    case 'unavailable': return 'אין חיבור לאינטרנט';
+    case 'auth/popup-blocked': return 'הדפדפן חסם את החלון של Google';
+    default: return 'שגיאה: ' + err.message;
   }
+}
+
+export function toast(text, err = false) {
+  const t = document.getElementById('toast');
+  t.textContent = text;
+  t.className = 'toast show' + (err ? ' err' : '');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove('show'), 3000);
 }
 
 // ---------- קבצים ----------
 
-// שומר קובץ בתור של המשתמש (תוכן בחתיכות) ויוצר לו קוד חד-פעמי ל-24 שעות
-export async function uploadToQueue(file, onProgress) {
-  if (file.size > MAX_SIZE) throw new Error('הקובץ גדול מדי (מקסימום ' + formatSize(MAX_SIZE) + ')');
-  const user = auth.currentUser;
-  const ref = doc(collection(db, 'files'));
+// מעלה קובץ. התוכן נשמר קודם והרשומה אחרונה, כדי שקובץ חלקי לא יופיע ברשימה.
+export async function uploadFile(file, { locked, printsLeft }, onProgress) {
+  if (file.size > MAX_SIZE) throw new Error(`הקובץ גדול מדי (עד ${formatSize(MAX_SIZE)})`);
+  const ref = doc(collection(db, 'prints'));
   const chunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
-  await setDoc(ref, {
-    name: file.name,
-    type: file.type || '',
-    size: file.size,
-    chunks,
-    owner: user.uid,
-    ownerEmail: user.email,
-    createdAt: serverTimestamp(),
-    source: 'user',
-    inQueue: true,
-    code: null,
-  });
   const buf = new Uint8Array(await file.arrayBuffer());
-  for (let i = 0; i < chunks; i++) {
-    const part = buf.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
-    await setDoc(doc(db, 'files', ref.id, 'chunks', String(i)), { d: Bytes.fromUint8Array(part) });
-    onProgress?.((i + 1) / chunks);
-  }
-  const code = await createFileCode(ref.id, null);
-  return { id: ref.id, code };
-}
-
-// יוצר קוד חדש לקובץ של המשתמש ומצמיד אותו לקובץ. מותר רק כשלקובץ אין קוד בתוקף;
-// הקוד הישן (שפג או נוצל) נמחק.
-export async function createFileCode(fileId, oldCode) {
-  const user = auth.currentUser;
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const code = randomCode();
-    const batch = writeBatch(db);
-    // אם הקוד כבר תפוס הכתיבה תיחשב כעדכון ותידחה, ואז ננסה קוד אחר
-    if (oldCode) batch.delete(doc(db, 'codes', oldCode));
-    batch.set(doc(db, 'codes', code), {
-      kind: 'file',
-      fileId,
-      ownerEmail: user.email,
-      singleUse: true,
-      ttlMinutes: FILE_CODE_TTL,
-      used: false,
-      createdAt: serverTimestamp(),
-      createdBy: user.uid,
-    });
-    batch.update(doc(db, 'files', fileId), { code });
-    try {
-      await batch.commit();
-      return code;
-    } catch (err) {
-      if (err.code !== 'permission-denied') throw err;
+  let written = 0;
+  try {
+    for (; written < chunks; written++) {
+      const part = buf.slice(written * CHUNK_SIZE, (written + 1) * CHUNK_SIZE);
+      await setDoc(doc(ref, 'chunks', String(written)), { d: Bytes.fromUint8Array(part) });
+      onProgress?.((written + 1) / chunks);
     }
+    await setDoc(ref, {
+      name: file.name.slice(0, 300),
+      type: file.type || '',
+      size: file.size,
+      chunks,
+      createdAt: serverTimestamp(),
+      locked,
+      printsLeft,
+      printCount: 0,
+      lastPrintedAt: null,
+      hidden: false,
+    });
+  } catch (err) {
+    for (let i = 0; i < written; i++) deleteDoc(doc(ref, 'chunks', String(i))).catch(() => {});
+    throw err;
   }
-  throw new Error('לא הצלחנו ליצור קוד, נסו שוב');
 }
 
-export async function downloadFile(fileId, meta) {
-  let m = meta;
-  if (!m) {
-    const snap = await getDoc(doc(db, 'files', fileId));
-    if (!snap.exists()) throw new Error('הקובץ לא נמצא');
-    m = snap.data();
-  }
-  const parts = await Promise.all(
-    Array.from({ length: m.chunks }, (_, i) => getDoc(doc(db, 'files', fileId, 'chunks', String(i)))),
-  );
-  const blob = new Blob(parts.map((p) => p.data().d.toUint8Array()), { type: m.type || 'application/octet-stream' });
-  return { id: fileId, name: m.name, type: m.type, blob };
-}
-
-// ---------- קודים ----------
-
-// סטטוס של קוד: 'active' | 'used' | 'expired' | 'missing'
-export function codeStatus(c) {
-  if (!c) return 'missing';
-  if (c.kind === 'master' || c.kind === 'personal') return 'active';
-  if (c.singleUse && c.used) return 'used';
-  if (c.ttlMinutes > 0 && Date.now() > expiresAt(c)) return 'expired';
-  return 'active';
-}
-
-export function expiresAt(c) {
-  if (!c.ttlMinutes) return Infinity;
-  return (c.createdAt?.toMillis?.() ?? Date.now()) + c.ttlMinutes * 60000;
-}
-
-const PROBLEMS = { missing: 'הקוד לא קיים', used: 'הקוד כבר נוצל', expired: 'פג תוקף הקוד' };
-export const codeProblem = (c) => PROBLEMS[codeStatus(c)] ?? null;
-
-export async function fetchCode(code) {
-  await ensureUser();
-  const snap = await getDoc(doc(db, 'codes', code));
-  return snap.exists() ? snap.data() : null;
-}
-
-// מימוש קוד של קובץ: מסמן אותו כמשומש, מוציא את הקובץ מהתור ומקבל הרשאה להוריד אותו
-export async function redeemFileCode(code, c) {
-  const user = await ensureUser();
+export async function deleteFile(f, path = 'prints') {
   const batch = writeBatch(db);
-  if (c.singleUse) {
-    batch.update(doc(db, 'codes', code), { used: true, usedBy: user.uid, usedAt: serverTimestamp() });
-    batch.update(doc(db, 'files', c.fileId), { inQueue: false, printedAt: serverTimestamp(), printedBy: user.uid });
-  }
-  batch.set(doc(db, 'access', c.fileId + '_' + user.uid), { fileId: c.fileId, code, at: serverTimestamp() });
+  for (let i = 0; i < (f.chunks || 0); i++) batch.delete(doc(db, path, f.id, 'chunks', String(i)));
+  batch.delete(doc(db, path, f.id));
   await batch.commit();
 }
 
-// הוכחה שהוזן קוד אישי (email) או קוד מאסטר ('*'), ל-30 דקות
-export async function claim(code, email) {
-  const user = await ensureUser();
-  await setDoc(doc(db, 'claims', user.uid), { code, email, at: serverTimestamp() });
+export async function downloadFile(f) {
+  const parts = await Promise.all(
+    Array.from({ length: f.chunks }, (_, i) => getDoc(doc(db, 'prints', f.id, 'chunks', String(i)))),
+  );
+  if (parts.some((p) => !p.exists())) throw new Error('הקובץ כבר לא קיים');
+  return { name: f.name, type: f.type, blob: new Blob(parts.map((p) => p.data().d.toUint8Array()), { type: f.type || 'application/octet-stream' }) };
 }
 
-// הקבצים שבתור (של משתמש אחד, או של כולם), כל אחד עם מצב הקוד שלו, לפי סדר ההעלאה
-export async function fetchQueue(email) {
-  const q = email
-    ? query(collection(db, 'files'), where('ownerEmail', '==', email), where('inQueue', '==', true))
-    : query(collection(db, 'files'), where('inQueue', '==', true));
-  const snap = await getDocs(q);
-  const files = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
-  await Promise.all(files.map(async (f) => {
-    const c = f.code ? (await getDoc(doc(db, 'codes', f.code))).data() : null;
-    f.codeData = c ?? null;
-    f.codeActive = codeStatus(c) === 'active' && c?.kind === 'file';
-  }));
-  return files;
+// רושם הדפסה אחת. קובץ שנגמרו לו ההדפסות נעלם מהמסך הראשי.
+export function countPrint(id) {
+  const ref = doc(db, 'prints', id);
+  return runTransaction(db, async (tx) => {
+    const f = (await tx.get(ref)).data();
+    if (!f || f.hidden) throw new Error('הקובץ כבר לא ברשימה');
+    const printsLeft = f.printsLeft === null ? null : f.printsLeft - 1;
+    tx.update(ref, { printsLeft, printCount: f.printCount + 1, lastPrintedAt: serverTimestamp(), hidden: printsLeft === 0 });
+  });
 }
 
-// מוציא קובץ מהתור (ומנצל את הקוד שלו אם הוא עוד בתוקף). מחזיר false אם מישהו הקדים.
-export async function markPrinted(f) {
-  const user = await ensureUser();
-  const batch = writeBatch(db);
-  if (f.codeActive && f.codeData.singleUse) {
-    batch.update(doc(db, 'codes', f.code), { used: true, usedBy: user.uid, usedAt: serverTimestamp() });
-  }
-  batch.update(doc(db, 'files', f.id), { inQueue: false, printedAt: serverTimestamp(), printedBy: user.uid });
-  try {
-    await batch.commit();
-    return true;
-  } catch (err) {
-    // אולי הקוד פג בדיוק עכשיו: מנסים להוציא מהתור בלי לנצל אותו
-    if (!f.codeActive) { console.warn('skipped', f.id, err); return false; }
-    try {
-      await setDoc(doc(db, 'files', f.id), { inQueue: false, printedAt: serverTimestamp(), printedBy: user.uid }, { merge: true });
-      return true;
-    } catch (err2) {
-      console.warn('skipped', f.id, err2);
-      return false;
-    }
+// ---------- נתונים מהגרסה הקודמת של האתר ----------
+
+const OLD = ['files', 'codes', 'users', 'claims', 'access', 'queue'];
+
+export async function hasOldData() {
+  const found = await Promise.all(OLD.map(async (c) => !(await getDocs(query(collection(db, c), limit(1)))).empty));
+  return found.some(Boolean);
+}
+
+export async function deleteOldData() {
+  for (const c of OLD) {
+    for (const d of (await getDocs(collection(db, c))).docs) await deleteFile({ id: d.id, chunks: d.data().chunks }, c);
   }
 }
 
@@ -253,8 +147,6 @@ function loadPdfJs() {
   });
   return pdfjsPromise;
 }
-
-const escapeHtml = (s) => s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 
 async function pdfToImages(blob) {
   const pdfjs = await loadPdfJs();
@@ -275,30 +167,27 @@ async function pdfToImages(blob) {
 
 // מכין מסמך הדפסה ב-iframe נסתר ופותח את חלונית ההדפסה של כרום.
 // מחזיר Promise שמתממש כשהחלונית נסגרה.
-// header: שורה קטנה בראש כל עמוד (למשל שם ומייל של בעל הקובץ)
-export async function printFile({ name, type, blob, header }) {
+export async function printFile({ name, type, blob }, beforePrint) {
   const lower = name.toLowerCase();
-  const hdr = header ? `<div class="hdr">${escapeHtml(header)}</div>` : '';
   const urls = [];
   let body;
   if (type === 'application/pdf' || lower.endsWith('.pdf')) {
     urls.push(...(await pdfToImages(blob)));
-    body = urls.map((u) => `<div class="pg">${hdr}<div class="im"><img src="${u}"></div></div>`).join('');
+    body = urls.map((u) => `<div class="pg"><div class="im"><img src="${u}"></div></div>`).join('');
   } else if (type?.startsWith('image/')) {
     urls.push(URL.createObjectURL(blob));
-    body = `<div class="pg">${hdr}<div class="im"><img src="${urls[0]}"></div></div>`;
+    body = `<div class="pg"><div class="im"><img src="${urls[0]}"></div></div>`;
   } else {
-    body = `${hdr}<pre>${escapeHtml(await blob.text())}</pre>`;
+    body = `<pre>${esc(await blob.text())}</pre>`;
   }
 
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(name)}</title><style>
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(name)}</title><style>
     @page { margin: 0; }
     html, body { margin: 0; padding: 0; }
     .pg { width: 100%; height: 100vh; display: flex; flex-direction: column; break-after: page; overflow: hidden; }
     .pg:last-child { break-after: auto; }
     .im { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
     .im img { width: 100%; height: 100%; object-fit: contain; }
-    .hdr { flex: none; font: 8.5pt/1 Arial, sans-serif; color: #444; text-align: center; padding: 2.5mm 0 1.5mm; direction: rtl; unicode-bidi: plaintext; }
     pre { white-space: pre-wrap; font: 12pt/1.4 monospace; margin: 15mm; }
   </style></head><body>${body}</body></html>`;
 
@@ -312,6 +201,14 @@ export async function printFile({ name, type, blob, header }) {
   });
   const w = iframe.contentWindow;
   await Promise.all([...w.document.images].map((img) => img.decode().catch(() => {})));
+
+  // הקובץ מוכן: רושמים את ההדפסה רק עכשיו, כדי שקובץ פגום לא יבזבז אחת
+  try {
+    await beforePrint?.();
+  } catch (err) {
+    iframe.remove();
+    throw err;
+  }
 
   await new Promise((resolve) => {
     let done = false;
@@ -331,11 +228,4 @@ export async function printFile({ name, type, blob, header }) {
     iframe.remove();
     urls.forEach((u) => URL.revokeObjectURL(u));
   }, 1000);
-}
-
-export async function printSequentially(files, onStep) {
-  for (let i = 0; i < files.length; i++) {
-    onStep?.(i, files[i]);
-    await printFile(files[i]);
-  }
 }
